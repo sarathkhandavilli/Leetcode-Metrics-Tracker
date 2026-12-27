@@ -11,24 +11,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const mediumLabel = document.getElementById('medium-label');
     const hardLabel = document.getElementById('hard-label');
     const cardStatsContainer = document.querySelector('.stats-cards');
-    const loadingMessage = document.querySelector('.loading-message'); 
+    const submissionsContainer = document.querySelector('.submissions-container'); // New container
+    const loadingMessage = document.querySelector('.loading-message');
 
-    validateUsername = (username) => {
+    const validateUsername = (username) => {
         if (username.trim() === '') {
             alert('Username should not be empty');
             return false;
         }
         return true;
-    }
+    };
 
     async function fetchUserDetails(username) {
         try {
             searchButton.disabled = true;
             loadingMessage.style.display = "block";
             searchButton.style.display = "none";
-            statsContainer.style.display = "none"; // Hide stats initially
+            statsContainer.style.display = "none";
 
-            // Use environment variable or fallback to localhost for development
             const proxyUrl = 'https://leetcode-metrics-tracker-cors-proxy.onrender.com/api/';
             const targetUrl = `graphql/`;
 
@@ -37,6 +37,7 @@ document.addEventListener('DOMContentLoaded', () => {
             myHeaders.append("origin", window.location.origin);
             myHeaders.append("x-requested-with", "XMLHttpRequest");
 
+            // Added recentSubmissionList to fetch both Accepted and Wrong submissions (max 20)
             const graphql = JSON.stringify({
                 query: `
                     query userSessionProgress($username: String!) {
@@ -52,6 +53,13 @@ document.addEventListener('DOMContentLoaded', () => {
                                     submissions
                                 }
                             }
+                        }
+                        recentSubmissionList(username: $username, limit: 20) {
+                            title
+                            titleSlug
+                            timestamp
+                            statusDisplay
+                            lang
                         }
                     }
                 `,
@@ -71,7 +79,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.error('Error response:', errorText);
                 throw new Error(`Unable to fetch the User details: ${response.status} ${response.statusText}`);
             }
+
             const parsedData = await response.json();
+            if (!parsedData.data || !parsedData.data.matchedUser) {
+                throw new Error("User not found");
+            }
+
             displayUserData(parsedData);
 
         } catch (error) {
@@ -81,22 +94,30 @@ document.addEventListener('DOMContentLoaded', () => {
             searchButton.textContent = "Search";
             searchButton.disabled = false;
             loadingMessage.style.display = "none";
-            statsContainer.style.display = "block"; // Reveal the stats container
-            statsContainer.style.opacity = "0"; // Reset opacity for transition
+            statsContainer.style.display = "block";
+            statsContainer.style.opacity = "0";
             setTimeout(() => {
-                statsContainer.style.opacity = "1"; // Trigger fade-in
+                statsContainer.style.opacity = "1";
             }, 50);
             searchButton.style.display = "block";
         }
     }
 
-    updateProgress = (solved, total, label, circle) => {
+    const updateProgress = (solved, total, label, circle) => {
         const progressDegree = (solved / total) * 100;
         circle.style.setProperty('--progress-degree', `${progressDegree}%`);
         label.textContent = `${solved}/${total}`;
-    }
+    };
 
-    displayUserData = (parsedData) => {
+    // Helper to format Unix timestamp into Date and Time
+    const formatTimestamp = (unixTimestamp) => {
+        const dateObj = new Date(Number(unixTimestamp) * 1000);
+        const date = dateObj.toLocaleDateString('en-CA'); // YYYY-MM-DD
+        const time = dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        return { date, time };
+    };
+
+    const displayUserData = (parsedData) => {
         const totalQues = parsedData.data.allQuestionsCount[0].count;
         const totalEasyQues = parsedData.data.allQuestionsCount[1].count;
         const totalMediumQues = parsedData.data.allQuestionsCount[2].count;
@@ -127,7 +148,53 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             `
         ).join("");
-    }
+
+        // Render Recent Submissions (Accepted + Wrong/Failed)
+        const submissions = parsedData.data.recentSubmissionList || [];
+        if (submissionsContainer) {
+            if (submissions.length === 0) {
+                submissionsContainer.innerHTML = `<p>No recent submissions found.</p>`;
+            } else {
+                const rows = submissions.map(sub => {
+                    const { date, time } = formatTimestamp(sub.timestamp);
+                    const isAccepted = sub.statusDisplay === 'Accepted';
+                    const statusColor = isAccepted ? '#2cbb5d' : '#ef4743';
+
+                    return `
+                        <tr>
+                            <td>
+                                <a href="https://leetcode.com/problems/${sub.titleSlug}/" target="_blank" rel="noopener noreferrer">
+                                    ${sub.title}
+                                </a>
+                            </td>
+                            <td style="color: ${statusColor}; font-weight: bold;">${sub.statusDisplay}</td>
+                            <td>${sub.lang}</td>
+                            <td>${date}</td>
+                            <td>${time}</td>
+                        </tr>
+                    `;
+                }).join("");
+
+                submissionsContainer.innerHTML = `
+                    <h3>Recent Submissions (Latest 20)</h3>
+                    <table class="submissions-table" style="width: 100%; border-collapse: collapse; text-align: left;">
+                        <thead>
+                            <tr>
+                                <th>Problem</th>
+                                <th>Result</th>
+                                <th>Language</th>
+                                <th>Date</th>
+                                <th>Time</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${rows}
+                        </tbody>
+                    </table>
+                `;
+            }
+        }
+    };
 
     searchButton.addEventListener('click', () => {
         const username = usernameInput.value;
